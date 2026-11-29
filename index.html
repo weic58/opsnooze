@@ -1,0 +1,1596 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>貪睡大作戰</title>
+    <link rel="apple-touch-icon" sizes="180x180" href="icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Snooze" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@700;900&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #090b14;
+            font-family: 'Noto Sans TC', sans-serif;
+            touch-action: none;
+        }
+        #canvas-wrapper {
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            transition: filter 0.25s ease-out;
+        }
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .font-digital {
+            font-family: 'Orbitron', monospace;
+        }
+
+        /* 睜眼眼皮遮罩 */
+        .eyelid {
+            position: fixed;
+            left: 0;
+            width: 100%;
+            height: 52%;
+            background: radial-gradient(ellipse at center, #05060a 65%, #000000 100%);
+            z-index: 40;
+            pointer-events: none;
+            transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        #eyelid-top {
+            top: 0;
+            transform: translateY(-105%);
+            border-bottom: 4px solid rgba(15, 23, 42, 0.9);
+        }
+        #eyelid-bottom {
+            bottom: 0;
+            transform: translateY(105%);
+            border-top: 4px solid rgba(15, 23, 42, 0.9);
+        }
+        .eyes-closed #eyelid-top { transform: translateY(0%); }
+        .eyes-closed #eyelid-bottom { transform: translateY(0%); }
+        .eyes-groggy #eyelid-top { transform: translateY(-42%); }
+        .eyes-groggy #eyelid-bottom { transform: translateY(42%); }
+
+        /* 清醒刺眼白光邊緣 */
+        #wake-vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 5;
+            transition: opacity 0.15s ease-out;
+            background: radial-gradient(circle, rgba(255,255,255,0) 40%, rgba(255,246,195,0.9) 100%);
+            opacity: 0;
+        }
+
+        @keyframes screenShake {
+            0%, 100% { transform: translate(0, 0); }
+            25% { transform: translate(-2px, 2px); }
+            50% { transform: translate(2px, -2px); }
+            75% { transform: translate(-2px, -1px); }
+        }
+        .shaking {
+            animation: screenShake 0.18s infinite;
+        }
+
+        .btn-3d {
+            transition: transform 0.1s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        .btn-3d:active {
+            transform: translateY(2px) scale(0.97);
+        }
+
+        @keyframes floatUp {
+            0% { opacity: 1; transform: translate(-50%, 0) scale(0.9); }
+            100% { opacity: 0; transform: translate(-50%, -42px) scale(1.08); }
+        }
+        .floating-toast {
+            position: fixed;
+            pointer-events: none;
+            z-index: 35;
+            font-weight: 900;
+            text-shadow: 0 2px 6px rgba(0,0,0,0.9);
+            animation: floatUp 0.85s ease-out forwards;
+        }
+
+        /* 上班過場動畫 */
+        @keyframes walkBob {
+            0%, 100% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(-8px) rotate(2deg); }
+        }
+        .anim-bob {
+            animation: walkBob 0.55s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body class="text-white">
+
+    <!-- 3D 畫布容器（可套用睡眼惺忪模糊濾鏡） -->
+    <div id="canvas-wrapper">
+        <canvas id="game-canvas"></canvas>
+    </div>
+
+    <!-- 睜眼動畫上下眼皮 -->
+    <div id="eyelid-top" class="eyelid"></div>
+    <div id="eyelid-bottom" class="eyelid"></div>
+
+    <!-- 清醒刺眼視覺濾鏡 -->
+    <div id="wake-vignette"></div>
+
+    <!-- 極簡遊戲 HUD（無底部地點按鈕） -->
+    <div id="hud" class="fixed inset-0 pointer-events-none z-10 flex flex-col justify-between p-3 sm:p-4 hidden">
+        <div class="w-full max-w-md mx-auto space-y-2">
+            <!-- 頂部精簡資訊列 -->
+            <div class="flex items-center justify-between bg-slate-950/75 backdrop-blur-md border border-slate-800 rounded-2xl px-3.5 py-2 shadow-lg">
+                <div class="flex items-center gap-2">
+                    <span id="hud-level" class="bg-indigo-600 text-[11px] font-black px-2 py-0.5 rounded-md">LV.1</span>
+                    <span id="hud-target-time" class="font-digital text-amber-400 font-black text-base sm:text-lg tracking-wider">08:00</span>
+                </div>
+                <div class="flex items-center gap-1.5 text-xs font-black">
+                    <span>⏰</span>
+                    <span id="hud-remaining" class="font-digital text-rose-400 text-base">3</span>
+                </div>
+            </div>
+
+            <!-- 清醒度進度條 -->
+            <div class="bg-slate-950/75 backdrop-blur-md border border-slate-800 rounded-2xl px-3.5 py-2 shadow-lg">
+                <div class="flex justify-between items-center text-[11px] mb-1">
+                    <span class="font-bold flex items-center gap-1 text-slate-300">
+                        <span id="sleep-emoji">😴</span> 清醒度
+                    </span>
+                    <span id="hud-wake-percent" class="font-digital font-bold text-amber-300">0%</span>
+                </div>
+                <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden p-0.5">
+                    <div id="hud-wake-bar" class="h-full rounded-full transition-all duration-100 bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500" style="width: 0%;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 底部極簡方向羅盤提示（僅顯示水平角度刻度，無地點文字） -->
+        <div class="w-full max-w-xs mx-auto flex justify-center pb-1">
+            <div class="bg-slate-950/60 backdrop-blur-sm border border-slate-800/80 rounded-full px-3 py-1 text-[11px] text-slate-400 flex items-center gap-2">
+                <span>360° 環顧尋找鬧鐘</span>
+                <span id="compass-deg" class="font-digital text-indigo-300">0°</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 鬧鐘特寫操作彈窗（長按電源 / 滑動解鎖 / 連拍） -->
+    <div id="clock-modal" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm hidden">
+        <div class="w-full max-w-xs bg-slate-900 border border-slate-700 rounded-3xl p-5 shadow-2xl text-center space-y-4 relative">
+            <button id="modal-close-btn" class="absolute top-3 right-3 w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-sm font-bold">✕</button>
+
+            <div class="space-y-1">
+                <div id="modal-clock-type" class="text-xs font-bold text-indigo-400 tracking-wider">數位電子鐘</div>
+                <div id="modal-clock-time" class="font-digital text-3xl font-black text-rose-400 tracking-widest">08:00</div>
+            </div>
+
+            <!-- 互動區域 1：數位鐘（長按關閉，短按誤觸貪睡） -->
+            <div id="action-digital" class="hidden space-y-3">
+                <div class="relative w-28 h-28 mx-auto flex items-center justify-center">
+                    <svg class="w-full h-full -rotate-90" viewBox="0 0 100 100">
+                        <circle cx="50" cy="50" r="42" stroke="#1e293b" stroke-width="8" fill="none" />
+                        <circle id="hold-progress-ring" cx="50" cy="50" r="42" stroke="#10b981" stroke-width="8" fill="none" stroke-dasharray="264" stroke-dashoffset="264" stroke-linecap="round" />
+                    </svg>
+                    <button id="digital-hold-btn" class="absolute inset-3 rounded-full bg-rose-600 active:bg-rose-500 text-white font-black text-xs shadow-lg flex flex-col items-center justify-center">
+                        <span>長按關閉</span>
+                        <span class="text-[10px] text-rose-200 font-normal mt-0.5">短按=貪睡</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 互動區域 2：智慧型手機（橫向滑動關閉） -->
+            <div id="action-phone" class="hidden space-y-2">
+                <div id="phone-slider-track" class="relative w-full h-14 bg-slate-800 rounded-full p-1.5 border border-slate-700 overflow-hidden flex items-center">
+                    <div class="w-full text-center text-xs font-bold text-slate-400 pointer-events-none">向右滑動關閉 ➔</div>
+                    <div id="phone-slider-thumb" class="absolute left-1.5 w-11 h-11 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 shadow-md flex items-center justify-center text-lg cursor-grab active:cursor-grabbing">
+                        📵
+                    </div>
+                </div>
+            </div>
+
+            <!-- 互動區域 3：雙鈴鬧鐘 / 擺鐘（狂拍 / 節奏連擊） -->
+            <div id="action-tap" class="hidden space-y-3">
+                <button id="tap-smash-btn" class="btn-3d w-full py-5 rounded-2xl bg-gradient-to-b from-amber-500 to-rose-600 text-white font-black text-lg shadow-lg border border-amber-300/30">
+                    💥 狠狠拍下去！
+                </button>
+                <div id="tap-counter-text" class="text-xs font-bold text-amber-300">剩餘 5 下</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 開始畫面（極簡文案） -->
+    <div id="start-screen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+        <div class="w-full max-w-xs bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl text-center space-y-5">
+            <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-3xl shadow-lg">
+                🛌
+            </div>
+            <div>
+                <h1 class="text-2xl font-black tracking-tight text-white">貪睡大作戰</h1>
+                <p class="text-[11px] font-digital tracking-widest text-indigo-400 mt-1">360° SNOOZE BATTLE</p>
+            </div>
+            <div class="bg-slate-800/70 rounded-2xl p-3.5 text-xs text-slate-300 space-y-1.5 text-left">
+                <div>• 360° 拖曳環顧找出所有 <span class="text-amber-300 font-bold">08:00</span> 鬧鐘</div>
+                <div>• 聽聲辨位，部分鬧鐘會<span class="text-rose-300 font-bold">貪睡重響</span></div>
+                <div>• 清醒度 100% 就得起床上班</div>
+            </div>
+            <button id="start-btn" class="btn-3d w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-black text-base shadow-xl cursor-pointer">
+                💤 閉眼睡覺
+            </button>
+        </div>
+    </div>
+
+    <!-- 失敗專屬：洗漱著裝上班過場動畫畫面 -->
+    <div id="commute-screen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950 hidden">
+        <div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl text-center space-y-5">
+            <div class="text-xs font-digital tracking-widest text-rose-400">WAKEFULNESS 100%</div>
+
+            <!-- 動態情境舞台 -->
+            <div id="commute-stage" class="w-full h-48 rounded-2xl bg-gradient-to-b from-sky-900/40 to-slate-800/90 border border-slate-700/70 flex flex-col items-center justify-center relative overflow-hidden p-4">
+                <div id="commute-bg-prop" class="text-6xl opacity-20 absolute top-3 right-4">☀️</div>
+                <div id="commute-actor" class="text-6xl anim-bob mb-2">😫</div>
+                <div id="commute-props" class="flex items-center gap-3 text-2xl mt-1">🪥 🧼 👔</div>
+            </div>
+
+            <div>
+                <h2 id="commute-caption" class="text-xl font-black text-white">被迫睜眼起床...</h2>
+                <p id="commute-sub" class="text-xs text-slate-400 mt-1">睡意全無，美好假期結束</p>
+            </div>
+
+            <!-- 步驟指示點 -->
+            <div class="flex justify-center gap-2">
+                <span id="step-dot-0" class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+                <span id="step-dot-1" class="w-2.5 h-2.5 rounded-full bg-slate-700"></span>
+                <span id="step-dot-2" class="w-2.5 h-2.5 rounded-full bg-slate-700"></span>
+                <span id="step-dot-3" class="w-2.5 h-2.5 rounded-full bg-slate-700"></span>
+            </div>
+
+            <button id="commute-retry-btn" class="btn-3d w-full py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-black text-sm border border-slate-600 hidden cursor-pointer">
+                🔄 時光倒流（再賴一次）
+            </button>
+        </div>
+    </div>
+
+    <!-- 勝利過關畫面 -->
+    <div id="win-screen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md hidden">
+        <div class="w-full max-w-xs bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl text-center space-y-5">
+            <div class="w-16 h-16 mx-auto rounded-full bg-emerald-500/20 text-4xl flex items-center justify-center">
+                💤
+            </div>
+            <div>
+                <h2 class="text-2xl font-black text-emerald-300">成功賴床！</h2>
+                <p id="win-rank" class="text-xs font-bold text-amber-300 mt-1">終極睡神</p>
+            </div>
+            <div class="bg-slate-800/80 rounded-2xl p-3 flex justify-around text-xs">
+                <div>
+                    <div class="text-slate-400">清醒度</div>
+                    <div id="win-wake" class="font-digital text-lg font-black text-emerald-400 mt-0.5">18%</div>
+                </div>
+                <div class="w-px bg-slate-700"></div>
+                <div>
+                    <div class="text-slate-400">關卡</div>
+                    <div id="win-level" class="font-digital text-lg font-black text-indigo-300 mt-0.5">LV.1</div>
+                </div>
+            </div>
+            <button id="next-level-btn" class="btn-3d w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-black text-sm shadow-lg cursor-pointer">
+                繼續睡下一關 ➔
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. WEB AUDIO API 360° 空間音效合成引擎
+         * ============================================================================
+         */
+        class SpatialSoundEngine {
+            constructor() {
+                this.ctx = null;
+                this.masterGain = null;
+                this.isUnlocked = false;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                    this.masterGain = this.ctx.createGain();
+                    this.masterGain.gain.value = 0.7;
+                    this.masterGain.connect(this.ctx.destination);
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+                this.isUnlocked = true;
+            }
+
+            createSpatialChain(pan, distanceAtten = 1.0) {
+                const gain = this.ctx.createGain();
+                gain.gain.value = distanceAtten;
+                if (this.ctx.createStereoPanner) {
+                    const panner = this.ctx.createStereoPanner();
+                    panner.pan.value = Math.max(-1, Math.min(1, pan));
+                    gain.connect(panner).connect(this.masterGain);
+                } else {
+                    gain.connect(this.masterGain);
+                }
+                return gain;
+            }
+
+            playDigitalBeep(pan = 0, atten = 1) {
+                if (!this.isUnlocked) return;
+                const now = this.ctx.currentTime;
+                const out = this.createSpatialChain(pan, atten);
+                const osc = this.ctx.createOscillator();
+                const env = this.ctx.createGain();
+
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(2300, now);
+                osc.frequency.setValueAtTime(2750, now + 0.055);
+
+                env.gain.setValueAtTime(0.001, now);
+                env.gain.exponentialRampToValueAtTime(0.15, now + 0.01);
+                env.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+                osc.connect(env).connect(out);
+                osc.start(now);
+                osc.stop(now + 0.12);
+            }
+
+            playTwinBell(pan = 0, atten = 1) {
+                if (!this.isUnlocked) return;
+                const now = this.ctx.currentTime;
+                const out = this.createSpatialChain(pan, atten);
+                [3200, 4800, 6100].forEach((f, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const env = this.ctx.createGain();
+                    osc.type = idx === 0 ? 'triangle' : 'sine';
+                    osc.frequency.setValueAtTime(f + (Math.random() * 140 - 70), now);
+                    env.gain.setValueAtTime(0.001, now);
+                    env.gain.exponentialRampToValueAtTime(0.14 / (idx + 1), now + 0.005);
+                    env.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
+                    osc.connect(env).connect(out);
+                    osc.start(now);
+                    osc.stop(now + 0.09);
+                });
+            }
+
+            playPhoneRing(pan = 0, atten = 1) {
+                if (!this.isUnlocked) return;
+                const now = this.ctx.currentTime;
+                const out = this.createSpatialChain(pan, atten);
+                const notes = [880, 1108.73, 1318.5, 1760];
+                notes.forEach((freq, i) => {
+                    const t = now + i * 0.065;
+                    const osc = this.ctx.createOscillator();
+                    const env = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, t);
+                    env.gain.setValueAtTime(0.001, t);
+                    env.gain.linearRampToValueAtTime(0.14, t + 0.01);
+                    env.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+                    osc.connect(env).connect(out);
+                    osc.start(t);
+                    osc.stop(t + 0.13);
+                });
+            }
+
+            playWallChime(pan = 0, atten = 1) {
+                if (!this.isUnlocked) return;
+                const now = this.ctx.currentTime;
+                const out = this.createSpatialChain(pan, atten);
+                [587.33, 1174.66, 1760].forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const env = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now);
+                    env.gain.setValueAtTime(0.001, now);
+                    env.gain.exponentialRampToValueAtTime(0.2 / (idx + 1), now + 0.015);
+                    env.gain.exponentialRampToValueAtTime(0.0006, now + 0.6);
+                    osc.connect(env).connect(out);
+                    osc.start(now);
+                    osc.stop(now + 0.62);
+                });
+            }
+
+            playActionSound(type = 'tap') {
+                if (!this.isUnlocked) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const env = this.ctx.createGain();
+
+                if (type === 'off') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(520, now);
+                    osc.frequency.exponentialRampToValueAtTime(980, now + 0.1);
+                } else if (type === 'snooze') {
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(340, now);
+                    osc.frequency.linearRampToValueAtTime(240, now + 0.15);
+                } else {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(240, now);
+                    osc.frequency.exponentialRampToValueAtTime(110, now + 0.07);
+                }
+
+                env.gain.setValueAtTime(0.22, now);
+                env.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+                osc.connect(env).connect(this.masterGain);
+                osc.start(now);
+                osc.stop(now + 0.15);
+            }
+
+            playWinJingle() {
+                if (!this.isUnlocked) return;
+                [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+                    const now = this.ctx.currentTime + i * 0.11;
+                    const osc = this.ctx.createOscillator();
+                    const env = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, now);
+                    env.gain.setValueAtTime(0.001, now);
+                    env.gain.linearRampToValueAtTime(0.18, now + 0.02);
+                    env.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+                    osc.connect(env).connect(this.masterGain);
+                    osc.start(now);
+                    osc.stop(now + 0.34);
+                });
+            }
+
+            playAlarmCommute() {
+                if (!this.isUnlocked) return;
+                [440, 392, 349.23, 329.63].forEach((freq, i) => {
+                    const now = this.ctx.currentTime + i * 0.16;
+                    const osc = this.ctx.createOscillator();
+                    const env = this.ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq, now);
+                    env.gain.setValueAtTime(0.001, now);
+                    env.gain.linearRampToValueAtTime(0.15, now + 0.02);
+                    env.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+                    osc.connect(env).connect(this.masterGain);
+                    osc.start(now);
+                    osc.stop(now + 0.3);
+                });
+            }
+        }
+
+        const sound = new SpatialSoundEngine();
+
+        /**
+         * ============================================================================
+         * 2. 關卡與刁鑽隱藏鬧鐘設定
+         * ============================================================================
+         * 初始視角面向北方 (yaw = 0, z = -3.5 窗戶方向)。
+         * 所有槽位皆避開正前方中心視野，分布在左後方、右後方、高處書櫃頂、床尾地板角落、背後牆壁！
+         */
+        const LEVELS = [
+            {
+                level: 1,
+                targetHour: 8,
+                targetMinute: 0,
+                wakeRate: 4.5,
+                clocks: [
+                    // 隱藏在左後方床頭矮櫃角落、右側高書架頂、正後方牆壁上
+                    { id: 'c1', type: 'phone', label: '智慧型手機', slot: 'back_left_table', startMinOffset: -0.9, speedMultiplier: 1.0, snoozesLeft: 0 },
+                    { id: 'c2', type: 'digital', label: '數位電子鐘', slot: 'right_shelf_high', startMinOffset: -2.4, speedMultiplier: 1.08, snoozesLeft: 1 },
+                    { id: 'c3', type: 'twinbell', label: '鐵皮雙鈴鐘', slot: 'back_wall_high', startMinOffset: -3.8, speedMultiplier: 1.0, tapsNeeded: 5, snoozesLeft: 1 }
+                ]
+            },
+            {
+                level: 2,
+                targetHour: 8,
+                targetMinute: 0,
+                wakeRate: 4.8,
+                clocks: [
+                    { id: 'c1', type: 'digital', label: '迷你電子鐘', slot: 'front_left_floor', startMinOffset: -0.8, speedMultiplier: 1.05, snoozesLeft: 1 },
+                    { id: 'c2', type: 'wall', label: '復古大掛鐘', slot: 'back_wall_high', startMinOffset: -1.9, speedMultiplier: 1.12, tapsNeeded: 4, snoozesLeft: 1 },
+                    { id: 'c3', type: 'phone', label: '備用舊手機', slot: 'right_desk_behind', startMinOffset: -2.9, speedMultiplier: 0.96, snoozesLeft: 1 },
+                    { id: 'c4', type: 'twinbell', label: '暴走雙鈴鐘', slot: 'back_right_corner', startMinOffset: -4.1, speedMultiplier: 1.05, tapsNeeded: 5, snoozesLeft: 1 }
+                ]
+            },
+            {
+                level: 3,
+                targetHour: 8,
+                targetMinute: 0,
+                wakeRate: 5.0,
+                clocks: [
+                    { id: 'c1', type: 'twinbell', label: '床角雙鈴鐘', slot: 'back_left_table', startMinOffset: -0.7, speedMultiplier: 1.1, tapsNeeded: 5, snoozesLeft: 1 },
+                    { id: 'c2', type: 'phone', label: '震動手機', slot: 'front_right_floor', startMinOffset: -1.6, speedMultiplier: 1.0, snoozesLeft: 1 },
+                    { id: 'c3', type: 'digital', label: '書架頂電子鐘', slot: 'right_shelf_high', startMinOffset: -2.3, speedMultiplier: 1.15, snoozesLeft: 2 },
+                    { id: 'c4', type: 'wall', label: '背後大掛鐘', slot: 'back_wall_high', startMinOffset: -3.1, speedMultiplier: 1.0, tapsNeeded: 4, snoozesLeft: 1 },
+                    { id: 'c5', type: 'digital', label: '衣櫃頂電子鐘', slot: 'left_wardrobe_top', startMinOffset: -4.0, speedMultiplier: 1.08, snoozesLeft: 1 }
+                ]
+            }
+        ];
+
+        const gameState = {
+            status: 'menu', // 'menu' | 'waking' | 'playing' | 'won' | 'lost'
+            currentLevelIdx: 0,
+            wakefulness: 0,
+            clocks: [],
+            timeScale: 0.34,
+            // 360度全景相機角度
+            yaw: 0,
+            pitch: -0.05,
+            targetYaw: 0,
+            targetPitch: -0.05,
+            isDragging: false,
+            dragStartX: 0,
+            dragStartY: 0,
+            dragStartYaw: 0,
+            dragStartPitch: 0,
+            pointerDownPos: { x: 0, y: 0 },
+            activeModalClockId: null
+        };
+
+        /**
+         * ============================================================================
+         * 3. THREE.JS 360° 全景臥室建構（玩家位於房間中央的床上）
+         * ============================================================================
+         */
+        const canvas = document.getElementById('game-canvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x111526);
+        scene.fog = new THREE.FogExp2(0x111526, 0.035);
+
+        // 相機位於房間中央床上高度 (0, 1.55, 0)
+        const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.1, 40);
+        camera.position.set(0, 1.55, 0);
+
+        const ambientLight = new THREE.AmbientLight(0x64748b, 0.85);
+        scene.add(ambientLight);
+
+        const morningSunLight = new THREE.DirectionalLight(0xffe6b3, 0.55);
+        morningSunLight.position.set(2, 5, -3);
+        morningSunLight.castShadow = true;
+        scene.add(morningSunLight);
+
+        const roomCenterLight = new THREE.PointLight(0xffb76b, 0.55, 9);
+        roomCenterLight.position.set(0, 3.3, 0);
+        scene.add(roomCenterLight);
+
+        function build360Bedroom() {
+            const room = new THREE.Group();
+            const roomW = 8.4;
+            const roomD = 8.4;
+            const roomH = 4.2;
+
+            // 地板與天花板
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(roomW, roomD),
+                new THREE.MeshStandardMaterial({ color: 0x262233, roughness: 0.85 })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            room.add(floor);
+
+            const ceiling = new THREE.Mesh(
+                new THREE.PlaneGeometry(roomW, roomD),
+                new THREE.MeshStandardMaterial({ color: 0x1a1f33, roughness: 0.9 })
+            );
+            ceiling.rotation.x = Math.PI / 2;
+            ceiling.position.y = roomH;
+            room.add(ceiling);
+
+            // 四面牆壁
+            const wallMat1 = new THREE.MeshStandardMaterial({ color: 0x232b45, roughness: 0.9 });
+            const wallMat2 = new THREE.MeshStandardMaterial({ color: 0x1e253d, roughness: 0.9 });
+
+            // 前牆 (-Z)
+            const frontWall = new THREE.Mesh(new THREE.PlaneGeometry(roomW, roomH), wallMat1);
+            frontWall.position.set(0, roomH / 2, -roomD / 2);
+            room.add(frontWall);
+
+            // 後牆 (+Z，玩家背後)
+            const backWall = new THREE.Mesh(new THREE.PlaneGeometry(roomW, roomH), wallMat1);
+            backWall.rotation.y = Math.PI;
+            backWall.position.set(0, roomH / 2, roomD / 2);
+            room.add(backWall);
+
+            // 左牆 (-X)
+            const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(roomD, roomH), wallMat2);
+            leftWall.rotation.y = Math.PI / 2;
+            leftWall.position.set(-roomW / 2, roomH / 2, 0);
+            room.add(leftWall);
+
+            // 右牆 (+X)
+            const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(roomD, roomH), wallMat2);
+            rightWall.rotation.y = -Math.PI / 2;
+            rightWall.position.set(roomW / 2, roomH / 2, 0);
+            room.add(rightWall);
+
+            // 玩家躺著的雙人床（在相機下方與前方延伸，增強低頭看床的感覺）
+            const bedFrame = new THREE.Mesh(
+                new THREE.BoxGeometry(2.4, 0.5, 3.2),
+                new THREE.MeshStandardMaterial({ color: 0x4a3225 })
+            );
+            bedFrame.position.set(0, 0.25, -0.4);
+            room.add(bedFrame);
+
+            const blanket = new THREE.Mesh(
+                new THREE.BoxGeometry(2.3, 0.25, 2.5),
+                new THREE.MeshStandardMaterial({ color: 0x3b4875, roughness: 0.9 })
+            );
+            blanket.position.set(0, 0.58, -0.65);
+            room.add(blanket);
+
+            // 枕頭（在玩家背後低處）
+            const pillow = new THREE.Mesh(
+                new THREE.BoxGeometry(1.5, 0.2, 0.55),
+                new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })
+            );
+            pillow.position.set(0, 0.62, 0.85);
+            room.add(pillow);
+
+            // 【正前方 -Z】大窗戶（睜眼第一眼看到的乾淨窗景，故意不放鬧鐘）
+            const winFrame = new THREE.Mesh(
+                new THREE.BoxGeometry(2.4, 2.0, 0.15),
+                new THREE.MeshStandardMaterial({ color: 0x334155 })
+            );
+            winFrame.position.set(0, 2.3, -4.15);
+            room.add(winFrame);
+
+            const winGlass = new THREE.Mesh(
+                new THREE.PlaneGeometry(2.15, 1.75),
+                new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+            );
+            winGlass.position.set(0, 2.3, -4.06);
+            room.add(winGlass);
+
+            // 【左牆 -X】高大衣櫃
+            const wardrobe = new THREE.Mesh(
+                new THREE.BoxGeometry(1.1, 2.55, 2.0),
+                new THREE.MeshStandardMaterial({ color: 0x543828, roughness: 0.75 })
+            );
+            wardrobe.position.set(-3.55, 1.275, -1.2);
+            room.add(wardrobe);
+
+            // 【左後方 -X, +Z】床頭邊桌
+            const sideTable = new THREE.Mesh(
+                new THREE.BoxGeometry(1.0, 0.9, 1.0),
+                new THREE.MeshStandardMaterial({ color: 0x63412e })
+            );
+            sideTable.position.set(-2.3, 0.45, 1.6);
+            room.add(sideTable);
+
+            // 【右側 +X】書桌 + 螢幕遮擋物
+            const desk = new THREE.Mesh(
+                new THREE.BoxGeometry(1.2, 0.1, 2.6),
+                new THREE.MeshStandardMaterial({ color: 0x6e4a38 })
+            );
+            desk.position.set(3.3, 1.0, -0.4);
+            room.add(desk);
+
+            const deskLeg1 = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 0.12), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+            deskLeg1.position.set(3.3, 0.5, -1.55);
+            const deskLeg2 = deskLeg1.clone();
+            deskLeg2.position.set(3.3, 0.5, 0.75);
+            room.add(deskLeg1, deskLeg2);
+
+            // 電腦螢幕（用來半遮擋書桌上的鬧鐘）
+            const monitor = new THREE.Mesh(
+                new THREE.BoxGeometry(0.12, 0.58, 0.95),
+                new THREE.MeshStandardMaterial({ color: 0x0f172a })
+            );
+            monitor.position.set(3.15, 1.48, -0.35);
+            monitor.rotation.y = -0.2;
+            room.add(monitor);
+
+            // 【右前方高處 +X, -Z】高層書架
+            const highShelf = new THREE.Mesh(
+                new THREE.BoxGeometry(1.4, 0.1, 0.6),
+                new THREE.MeshStandardMaterial({ color: 0x78503a })
+            );
+            highShelf.position.set(2.5, 2.55, -3.85);
+            room.add(highShelf);
+
+            // 書架上的書本堆（增加視覺干擾）
+            const bookStack = new THREE.Mesh(
+                new THREE.BoxGeometry(0.45, 0.32, 0.35),
+                new THREE.MeshStandardMaterial({ color: 0xbe123c })
+            );
+            bookStack.position.set(2.15, 2.76, -3.85);
+            room.add(bookStack);
+
+            // 【右後方角落 +X, +Z】矮櫃/置物箱
+            const cornerBox = new THREE.Mesh(
+                new THREE.BoxGeometry(1.1, 0.85, 1.1),
+                new THREE.MeshStandardMaterial({ color: 0x3f4c6b })
+            );
+            cornerBox.position.set(2.9, 0.425, 2.8);
+            room.add(cornerBox);
+
+            // 【正後方牆壁 +Z】臥室門與掛畫
+            const door = new THREE.Mesh(
+                new THREE.BoxGeometry(1.3, 2.6, 0.12),
+                new THREE.MeshStandardMaterial({ color: 0x473024 })
+            );
+            door.position.set(-1.6, 1.3, 4.14);
+            room.add(door);
+
+            scene.add(room);
+        }
+
+        build360Bedroom();
+
+        // 所有隱藏式鬧鐘槽位（完全避開初始正前方視錐體！）
+        const CLOCK_SLOTS = {
+            back_left_table:   { pos: new THREE.Vector3(-2.3, 0.90, 1.6), rotY: 2.35 },
+            left_wardrobe_top: { pos: new THREE.Vector3(-3.45, 2.55, -1.1), rotY: 1.25 },
+            front_left_floor:  { pos: new THREE.Vector3(-2.6, 0.0, -3.2), rotY: 0.75 },
+            front_right_floor: { pos: new THREE.Vector3(2.4, 0.0, -2.9), rotY: -0.75 },
+            right_shelf_high:  { pos: new THREE.Vector3(2.75, 2.60, -3.8), rotY: -0.55 },
+            right_desk_behind: { pos: new THREE.Vector3(3.45, 1.05, -0.85), rotY: -1.45 },
+            back_right_corner: { pos: new THREE.Vector3(2.9, 0.85, 2.8), rotY: -2.4 },
+            back_wall_high:    { pos: new THREE.Vector3(0.4, 2.65, 4.12), rotY: Math.PI }
+        };
+
+        const clocksContainer = new THREE.Group();
+        scene.add(clocksContainer);
+
+        function formatTime(totalMinutes) {
+            let mins = Math.floor(totalMinutes);
+            let h = Math.floor(mins / 60) % 24;
+            let m = mins % 60;
+            if (m < 0) m += 60;
+            return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        }
+
+        function createClockDisplayTexture(clockData) {
+            const c = document.createElement('canvas');
+            c.width = 512;
+            c.height = 512;
+            const ctx = c.getContext('2d');
+            const tex = new THREE.CanvasTexture(c);
+            tex.anisotropy = 4;
+            clockData.canvas = c;
+            clockData.ctx = ctx;
+            clockData.texture = tex;
+            updateClockTexture(clockData, 0);
+            return tex;
+        }
+
+        function updateClockTexture(clock, elapsed) {
+            const { ctx, canvas, type, currentMinutes, state } = clock;
+            const w = canvas.width;
+            const h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+
+            const timeStr = formatTime(currentMinutes);
+            const isRinging = state === 'ringing';
+            const isOff = state === 'off';
+            const isSnoozed = state === 'snoozed';
+            const flash = isRinging && Math.floor(elapsed * 8) % 2 === 0;
+
+            if (type === 'digital' || type === 'phone') {
+                ctx.fillStyle = isOff ? '#090d16' : (flash ? '#7f1d1d' : '#050811');
+                ctx.fillRect(0, 0, w, h);
+
+                ctx.strokeStyle = isRinging ? '#ef4444' : (isSnoozed ? '#f59e0b' : (isOff ? '#1e293b' : '#38bdf8'));
+                ctx.lineWidth = 18;
+                ctx.strokeRect(14, 14, w - 28, h - 28);
+
+                ctx.font = 'bold 34px "Noto Sans TC", sans-serif';
+                ctx.textAlign = 'center';
+                if (isOff) {
+                    ctx.fillStyle = '#475569';
+                    ctx.fillText('OFF', w / 2, 115);
+                } else if (isSnoozed) {
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.fillText('SNOOZE...', w / 2, 115);
+                } else if (isRinging) {
+                    ctx.fillStyle = '#fca5a5';
+                    ctx.fillText('ALARM!', w / 2, 115);
+                } else {
+                    ctx.fillStyle = '#38bdf8';
+                    ctx.fillText('08:00 SET', w / 2, 115);
+                }
+
+                ctx.font = '900 132px "Orbitron", monospace';
+                ctx.fillStyle = isOff ? '#334155' : (isRinging ? (flash ? '#ffffff' : '#ff4d4d') : '#22d3ee');
+                ctx.fillText(timeStr, w / 2, 305);
+            } else {
+                // 指針式錶面
+                const cx = w / 2;
+                const cy = h / 2;
+                const radius = w * 0.44;
+
+                ctx.beginPath();
+                ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+                ctx.fillStyle = isOff ? '#94a3b8' : (flash ? '#fecaca' : '#fffbeb');
+                ctx.fill();
+                ctx.lineWidth = 16;
+                ctx.strokeStyle = isRinging ? '#dc2626' : '#334155';
+                ctx.stroke();
+
+                ctx.fillStyle = '#1e293b';
+                ctx.font = '900 34px "Orbitron", sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                for (let i = 1; i <= 12; i++) {
+                    const ang = (i * 30 - 90) * (Math.PI / 180);
+                    ctx.fillText(String(i), cx + Math.cos(ang) * (radius * 0.75), cy + Math.sin(ang) * (radius * 0.75));
+                }
+
+                // 中心小數位輔助顯示
+                ctx.fillStyle = isRinging ? '#dc2626' : '#0f172a';
+                ctx.beginPath();
+                ctx.roundRect(cx - 82, cy + 48, 164, 48, 10);
+                ctx.fill();
+                ctx.fillStyle = isRinging ? '#fef08a' : '#38bdf8';
+                ctx.font = 'bold 32px "Orbitron", monospace';
+                ctx.fillText(timeStr, cx, cy + 73);
+
+                const hourAng = (((currentMinutes / 60) % 12) * 30 - 90) * (Math.PI / 180);
+                const minAng = ((currentMinutes % 60) * 6 - 90) * (Math.PI / 180);
+
+                ctx.strokeStyle = '#0f172a';
+                ctx.lineWidth = 15;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.lineTo(cx + Math.cos(hourAng) * (radius * 0.46), cy + Math.sin(hourAng) * (radius * 0.46));
+                ctx.stroke();
+
+                ctx.strokeStyle = isRinging ? '#dc2626' : '#2563eb';
+                ctx.lineWidth = 9;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.lineTo(cx + Math.cos(minAng) * (radius * 0.7), cy + Math.sin(minAng) * (radius * 0.7));
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+                ctx.fillStyle = '#dc2626';
+                ctx.fill();
+            }
+
+            clock.texture.needsUpdate = true;
+        }
+
+        function buildClockMesh(clock) {
+            const group = new THREE.Group();
+            const tex = createClockDisplayTexture(clock);
+            const meshes = [];
+
+            if (clock.type === 'digital') {
+                // 尺寸縮小增加尋找難度
+                const body = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.46, 0.25, 0.2),
+                    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 })
+                );
+                body.position.y = 0.125;
+                group.add(body);
+                meshes.push(body);
+
+                const screen = new THREE.Mesh(
+                    new THREE.PlaneGeometry(0.41, 0.2),
+                    new THREE.MeshBasicMaterial({ map: tex })
+                );
+                screen.position.set(0, 0.125, 0.105);
+                group.add(screen);
+                meshes.push(screen);
+
+            } else if (clock.type === 'phone') {
+                // 智慧型手機立架造型
+                const body = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.22, 0.4, 0.04),
+                    new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.5, roughness: 0.2 })
+                );
+                body.position.y = 0.2;
+                body.rotation.x = -0.22;
+                group.add(body);
+                meshes.push(body);
+
+                const screen = new THREE.Mesh(
+                    new THREE.PlaneGeometry(0.19, 0.36),
+                    new THREE.MeshBasicMaterial({ map: tex })
+                );
+                screen.position.set(0, 0.2, 0.023);
+                screen.rotation.x = -0.22;
+                group.add(screen);
+                meshes.push(screen);
+
+            } else if (clock.type === 'twinbell') {
+                const bodyGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.15, 24);
+                bodyGeo.rotateX(Math.PI / 2);
+                const body = new THREE.Mesh(
+                    bodyGeo,
+                    new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.3 })
+                );
+                body.position.y = 0.23;
+                group.add(body);
+                meshes.push(body);
+
+                const face = new THREE.Mesh(
+                    new THREE.CircleGeometry(0.19, 24),
+                    new THREE.MeshBasicMaterial({ map: tex })
+                );
+                face.position.set(0, 0.23, 0.078);
+                group.add(face);
+                meshes.push(face);
+
+                const bellMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.8, roughness: 0.2 });
+                const bellGeo = new THREE.SphereGeometry(0.09, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.65);
+
+                const bL = new THREE.Mesh(bellGeo, bellMat);
+                bL.position.set(-0.17, 0.42, 0);
+                bL.rotation.z = 0.55;
+                const bR = new THREE.Mesh(bellGeo, bellMat);
+                bR.position.set(0.17, 0.42, 0);
+                bR.rotation.z = -0.55;
+                const hammer = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.14), bellMat);
+                hammer.position.set(0, 0.44, 0);
+
+                group.add(bL, bR, hammer);
+                clock.hammerMesh = hammer;
+                meshes.push(bL, bR, hammer);
+
+            } else if (clock.type === 'wall') {
+                const bodyGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.08, 32);
+                bodyGeo.rotateX(Math.PI / 2);
+                const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ color: 0xf8fafc }));
+                group.add(body);
+                meshes.push(body);
+
+                const face = new THREE.Mesh(new THREE.CircleGeometry(0.42, 32), new THREE.MeshBasicMaterial({ map: tex }));
+                face.position.set(0, 0, 0.045);
+                group.add(face);
+                meshes.push(face);
+            }
+
+            // 適中觸控感應盒（不會太大導致誤觸，也不會點不到）
+            const hitBox = new THREE.Mesh(
+                new THREE.BoxGeometry(0.68, 0.68, 0.55),
+                new THREE.MeshBasicMaterial({ visible: false })
+            );
+            hitBox.position.y = clock.type === 'wall' ? 0 : 0.24;
+            group.add(hitBox);
+            meshes.push(hitBox);
+
+            meshes.forEach(m => m.userData.clockId = clock.id);
+
+            const slotInfo = CLOCK_SLOTS[clock.slot];
+            group.position.copy(slotInfo.pos);
+            group.rotation.y = slotInfo.rotY;
+            clock.basePos = slotInfo.pos.clone();
+            clock.group = group;
+
+            clocksContainer.add(group);
+        }
+
+        /**
+         * ============================================================================
+         * 4. 睜眼醒來動畫與關卡控制
+         * ============================================================================
+         */
+        function playWakeUpAnimation(onComplete) {
+            const wrapper = document.getElementById('canvas-wrapper');
+            document.body.classList.remove('eyes-groggy');
+            document.body.classList.add('eyes-closed');
+            wrapper.style.filter = 'blur(16px) brightness(0.4)';
+
+            // 階段 1：眼皮微張，視線高度模糊
+            setTimeout(() => {
+                document.body.classList.remove('eyes-closed');
+                document.body.classList.add('eyes-groggy');
+                wrapper.style.filter = 'blur(9px) brightness(0.75)';
+            }, 350);
+
+            // 階段 2：眨眼一下
+            setTimeout(() => {
+                document.body.classList.remove('eyes-groggy');
+                document.body.classList.add('eyes-closed');
+            }, 1150);
+
+            // 階段 3：完全睜開眼，模糊漸漸散去
+            setTimeout(() => {
+                document.body.classList.remove('eyes-closed');
+                wrapper.style.filter = 'blur(3px) brightness(0.95)';
+            }, 1450);
+
+            setTimeout(() => {
+                wrapper.style.filter = 'none';
+                if (onComplete) onComplete();
+            }, 2100);
+        }
+
+        function loadLevel(levelIndex) {
+            closeClockModal();
+            while (clocksContainer.children.length > 0) {
+                clocksContainer.remove(clocksContainer.children[0]);
+            }
+
+            const cfg = LEVELS[levelIndex % LEVELS.length];
+            const targetTotalMins = cfg.targetHour * 60 + cfg.targetMinute;
+
+            gameState.currentLevelIdx = levelIndex;
+            gameState.wakefulness = 0;
+            gameState.status = 'waking';
+            // 初始面向正前方窗戶（此方向無任何鬧鐘）
+            gameState.yaw = 0;
+            gameState.targetYaw = 0;
+            gameState.pitch = -0.04;
+            gameState.targetPitch = -0.04;
+
+            gameState.clocks = cfg.clocks.map(c => {
+                const obj = {
+                    ...c,
+                    targetMinutes: targetTotalMins,
+                    currentMinutes: targetTotalMins + c.startMinOffset,
+                    state: 'ticking', // 'ticking' | 'ringing' | 'snoozed' | 'off'
+                    tapsRemaining: c.tapsNeeded || 1,
+                    snoozeTimer: 0,
+                    soundTimer: 0,
+                    lastDisplayedMin: -1
+                };
+                buildClockMesh(obj);
+                return obj;
+            });
+
+            document.getElementById('hud-level').textContent = `LV.${cfg.level}`;
+            document.getElementById('hud-target-time').textContent = formatTime(targetTotalMins);
+            updateHUD();
+
+            playWakeUpAnimation(() => {
+                gameState.status = 'playing';
+            });
+        }
+
+        function updateHUD() {
+            const remaining = gameState.clocks.filter(c => c.state !== 'off').length;
+            const ringingClocks = gameState.clocks.filter(c => c.state === 'ringing');
+            document.getElementById('hud-remaining').textContent = remaining;
+
+            const wakeInt = Math.min(100, Math.max(0, Math.round(gameState.wakefulness)));
+            document.getElementById('hud-wake-percent').textContent = `${wakeInt}%`;
+            document.getElementById('hud-wake-bar').style.width = `${wakeInt}%`;
+
+            const emojiEl = document.getElementById('sleep-emoji');
+            if (wakeInt < 30) emojiEl.textContent = '😴';
+            else if (wakeInt < 65) emojiEl.textContent = '😪';
+            else if (wakeInt < 88) emojiEl.textContent = '😵‍💫';
+            else emojiEl.textContent = '😱';
+
+            document.getElementById('wake-vignette').style.opacity = (wakeInt / 100) * 0.85;
+
+            if (ringingClocks.length > 0) {
+                document.body.classList.add('shaking');
+            } else {
+                document.body.classList.remove('shaking');
+            }
+
+            morningSunLight.intensity = 0.55 + (wakeInt / 100) * 1.6;
+            ambientLight.intensity = 0.85 + (wakeInt / 100) * 0.5;
+
+            // 顯示 0~359 度水平方位角
+            let deg = Math.round((-gameState.yaw * 180 / Math.PI) % 360);
+            if (deg < 0) deg += 360;
+            document.getElementById('compass-deg').textContent = `${deg}°`;
+        }
+
+        function showFloatingToast(x, y, text, colorClass = 'text-emerald-300') {
+            const el = document.createElement('div');
+            el.className = `floating-toast text-base sm:text-lg ${colorClass}`;
+            el.style.left = `${x}px`;
+            el.style.top = `${y}px`;
+            el.textContent = text;
+            document.body.appendChild(el);
+            setTimeout(() => el.remove(), 880);
+        }
+
+        /**
+         * ============================================================================
+         * 5. 刁鑽鬧鐘互動特寫彈窗（長按 / 滑動解鎖 / 狂拍 / 貪睡重響）
+         * ============================================================================
+         */
+        let holdInterval = null;
+        let holdProgress = 0;
+
+        function openClockModal(clock, clientX, clientY) {
+            if (clock.state === 'off') {
+                showFloatingToast(clientX, clientY, '已關閉 💤', 'text-slate-400');
+                return;
+            }
+            if (clock.state === 'snoozed') {
+                showFloatingToast(clientX, clientY, '貪睡待機中...', 'text-amber-300');
+                return;
+            }
+            if (clock.state === 'ticking') {
+                gameState.wakefulness = Math.min(100, gameState.wakefulness + 3);
+                sound.playActionSound('tap');
+                showFloatingToast(clientX, clientY, '還沒響！', 'text-amber-300');
+                return;
+            }
+
+            // 正在響鈴 -> 打開對應關閉機制彈窗
+            gameState.activeModalClockId = clock.id;
+            const modal = document.getElementById('clock-modal');
+            document.getElementById('modal-clock-type').textContent = clock.label;
+            document.getElementById('modal-clock-time').textContent = formatTime(clock.currentMinutes);
+
+            document.getElementById('action-digital').classList.add('hidden');
+            document.getElementById('action-phone').classList.add('hidden');
+            document.getElementById('action-tap').classList.add('hidden');
+
+            if (clock.type === 'digital') {
+                document.getElementById('action-digital').classList.remove('hidden');
+                resetDigitalHold();
+            } else if (clock.type === 'phone') {
+                document.getElementById('action-phone').classList.remove('hidden');
+                resetPhoneSlider();
+            } else {
+                // twinbell 或 wall
+                document.getElementById('action-tap').classList.remove('hidden');
+                document.getElementById('tap-counter-text').textContent = `剩餘 ${clock.tapsRemaining} 下`;
+            }
+
+            modal.classList.remove('hidden');
+        }
+
+        function closeClockModal() {
+            clearInterval(holdInterval);
+            gameState.activeModalClockId = null;
+            document.getElementById('clock-modal').classList.add('hidden');
+        }
+
+        function completeClockTurnOff(clock, allowSnooze = true) {
+            closeClockModal();
+            const cx = window.innerWidth / 2;
+            const cy = window.innerHeight / 2;
+
+            // 若該鬧鐘還有貪睡次數，有一定機率進入貪睡模式，數秒後再次響起！
+            if (allowSnooze && clock.snoozesLeft > 0) {
+                clock.snoozesLeft -= 1;
+                clock.state = 'snoozed';
+                clock.snoozeTimer = 4.5 + Math.random() * 2.5; // 4.5 ~ 7 秒後重響
+                clock.tapsRemaining = clock.tapsNeeded || 1;
+                sound.playActionSound('snooze');
+                showFloatingToast(cx, cy, '貪睡模式！等下還會響！', 'text-amber-300');
+            } else {
+                clock.state = 'off';
+                sound.playActionSound('off');
+                gameState.wakefulness = Math.max(0, gameState.wakefulness - 6);
+                showFloatingToast(cx, cy, '徹底關閉！💤', 'text-emerald-300');
+
+                if (gameState.clocks.every(c => c.state === 'off')) {
+                    triggerWin();
+                }
+            }
+            updateClockTexture(clock, performance.now() / 1000);
+            updateHUD();
+        }
+
+        // --- 數位鐘：長按 1.1 秒關閉，短按誤觸貪睡 ---
+        const digitalHoldBtn = document.getElementById('digital-hold-btn');
+        const holdRing = document.getElementById('hold-progress-ring');
+
+        function resetDigitalHold() {
+            clearInterval(holdInterval);
+            holdProgress = 0;
+            holdRing.style.strokeDashoffset = 264;
+        }
+
+        function startDigitalHold(e) {
+            e.preventDefault();
+            const clock = gameState.clocks.find(c => c.id === gameState.activeModalClockId);
+            if (!clock) return;
+
+            clearInterval(holdInterval);
+            holdInterval = setInterval(() => {
+                holdProgress += 0.04;
+                const pct = Math.min(1, holdProgress / 1.05);
+                holdRing.style.strokeDashoffset = 264 * (1 - pct);
+
+                if (pct >= 1) {
+                    clearInterval(holdInterval);
+                    completeClockTurnOff(clock, true);
+                }
+            }, 35);
+        }
+
+        function endDigitalHold(e) {
+            e.preventDefault();
+            const clock = gameState.clocks.find(c => c.id === gameState.activeModalClockId);
+            if (!clock) return;
+
+            if (holdProgress > 0.05 && holdProgress < 1.05) {
+                // 沒按滿就放開 -> 誤觸貪睡按鈕！
+                clearInterval(holdInterval);
+                closeClockModal();
+                clock.state = 'snoozed';
+                clock.snoozeTimer = 4.0;
+                sound.playActionSound('snooze');
+                showFloatingToast(window.innerWidth / 2, window.innerHeight / 2, '按太短變貪睡！4秒後重響', 'text-amber-300');
+                updateClockTexture(clock, performance.now() / 1000);
+            }
+            resetDigitalHold();
+        }
+
+        digitalHoldBtn.addEventListener('touchstart', startDigitalHold, { passive: false });
+        digitalHoldBtn.addEventListener('touchend', endDigitalHold, { passive: false });
+        digitalHoldBtn.addEventListener('mousedown', startDigitalHold);
+        digitalHoldBtn.addEventListener('mouseup', endDigitalHold);
+
+        // --- 智慧型手機：滑動解鎖 ---
+        const sliderTrack = document.getElementById('phone-slider-track');
+        const sliderThumb = document.getElementById('phone-slider-thumb');
+        let isSlidingPhone = false;
+        let slideStartX = 0;
+
+        function resetPhoneSlider() {
+            isSlidingPhone = false;
+            sliderThumb.style.transform = 'translateX(0px)';
+        }
+
+        function onSlideStart(clientX) {
+            isSlidingPhone = true;
+            slideStartX = clientX;
+        }
+
+        function onSlideMove(clientX) {
+            if (!isSlidingPhone) return;
+            const maxSlide = sliderTrack.clientWidth - sliderThumb.clientWidth - 12;
+            const dx = Math.max(0, Math.min(maxSlide, clientX - slideStartX));
+            sliderThumb.style.transform = `translateX(${dx}px)`;
+
+            if (dx >= maxSlide * 0.92) {
+                isSlidingPhone = false;
+                const clock = gameState.clocks.find(c => c.id === gameState.activeModalClockId);
+                if (clock) completeClockTurnOff(clock, true);
+            }
+        }
+
+        function onSlideEnd() {
+            if (!isSlidingPhone) return;
+            isSlidingPhone = false;
+            sliderThumb.style.transform = 'translateX(0px)';
+        }
+
+        sliderThumb.addEventListener('touchstart', (e) => { e.stopPropagation(); onSlideStart(e.touches[0].clientX); }, { passive: true });
+        window.addEventListener('touchmove', (e) => { if (isSlidingPhone) onSlideMove(e.touches[0].clientX); }, { passive: true });
+        window.addEventListener('touchend', onSlideEnd);
+
+        sliderThumb.addEventListener('mousedown', (e) => { e.stopPropagation(); onSlideStart(e.clientX); });
+        window.addEventListener('mousemove', (e) => { if (isSlidingPhone) onSlideMove(e.clientX); });
+        window.addEventListener('mouseup', onSlideEnd);
+
+        // --- 雙鈴鬧鐘 / 大掛鐘：連拍 ---
+        document.getElementById('tap-smash-btn').addEventListener('click', () => {
+            const clock = gameState.clocks.find(c => c.id === gameState.activeModalClockId);
+            if (!clock) return;
+
+            clock.tapsRemaining -= 1;
+            sound.playActionSound('tap');
+            clock.group.scale.set(1.25, 0.8, 1.25);
+
+            if (clock.tapsRemaining <= 0) {
+                completeClockTurnOff(clock, true);
+            } else {
+                document.getElementById('tap-counter-text').textContent = `剩餘 ${clock.tapsRemaining} 下`;
+            }
+        });
+
+        document.getElementById('modal-close-btn').addEventListener('click', closeClockModal);
+
+        /**
+         * ============================================================================
+         * 6. 勝利與失敗（刷牙洗漱著裝上班動畫序列）
+         * ============================================================================
+         */
+        function triggerWin() {
+            gameState.status = 'won';
+            closeClockModal();
+            document.body.classList.remove('shaking');
+            document.getElementById('hud').classList.add('hidden');
+            sound.playWinJingle();
+
+            const wakeInt = Math.min(100, Math.round(gameState.wakefulness));
+            document.getElementById('win-wake').textContent = `${wakeInt}%`;
+            document.getElementById('win-level').textContent = `LV.${LEVELS[gameState.currentLevelIdx % LEVELS.length].level}`;
+            document.getElementById('win-rank').textContent = wakeInt < 40 ? 'SSS 終極睡神' : (wakeInt < 75 ? 'A 資深賴床家' : 'B 驚險回籠覺');
+
+            const nextBtn = document.getElementById('next-level-btn');
+            nextBtn.textContent = (gameState.currentLevelIdx + 1 >= LEVELS.length) ? '重新循環挑戰 ➔' : '繼續睡下一關 ➔';
+            document.getElementById('win-screen').classList.remove('hidden');
+        }
+
+        function triggerCommuteLoseSequence() {
+            gameState.status = 'lost';
+            closeClockModal();
+            document.body.classList.remove('shaking');
+            document.getElementById('hud').classList.add('hidden');
+            sound.playAlarmCommute();
+
+            const commuteScreen = document.getElementById('commute-screen');
+            const retryBtn = document.getElementById('commute-retry-btn');
+            retryBtn.classList.add('hidden');
+            commuteScreen.classList.remove('hidden');
+
+            const stages = [
+                {
+                    actor: '😫',
+                    bg: '☀️',
+                    props: '🛏️ ⏰',
+                    caption: '徹底清醒，被迫下床...',
+                    sub: '再見了溫暖的被窩'
+                },
+                {
+                    actor: '🪥',
+                    bg: '🪞',
+                    props: '🫧 🚰 🧼',
+                    caption: '無奈刷牙洗臉中...',
+                    sub: '冷水潑臉，睡意全消'
+                },
+                {
+                    actor: '👔',
+                    bg: '🧥',
+                    props: '👞 💼 ⌚',
+                    caption: '打好領帶著裝完畢...',
+                    sub: '鏡子裡是妥協的靈魂'
+                },
+                {
+                    actor: '🚶‍♂️',
+                    bg: '🏢',
+                    props: '🚇 ☕ 📄',
+                    caption: '出門擠電車上班去！',
+                    sub: '貪睡大作戰宣告失敗'
+                }
+            ];
+
+            stages.forEach((st, idx) => {
+                setTimeout(() => {
+                    document.getElementById('commute-actor').textContent = st.actor;
+                    document.getElementById('commute-bg-prop').textContent = st.bg;
+                    document.getElementById('commute-props').textContent = st.props;
+                    document.getElementById('commute-caption').textContent = st.caption;
+                    document.getElementById('commute-sub').textContent = st.sub;
+
+                    for (let i = 0; i < 4; i++) {
+                        document.getElementById(`step-dot-${i}`).className =
+                            i === idx ? 'w-2.5 h-2.5 rounded-full bg-rose-500 scale-125 transition-all' : 'w-2.5 h-2.5 rounded-full bg-slate-700';
+                    }
+
+                    if (idx === stages.length - 1) {
+                        retryBtn.classList.remove('hidden');
+                    }
+                }, idx * 1250);
+            });
+        }
+
+        /**
+         * ============================================================================
+         * 7. 360° 全景觸控拖曳與點擊檢測
+         * ============================================================================
+         */
+        const raycaster = new THREE.Raycaster();
+        const pointerNDC = new THREE.Vector2();
+
+        function onPointerDown(clientX, clientY) {
+            if (gameState.status !== 'playing' || gameState.activeModalClockId) return;
+            gameState.isDragging = true;
+            gameState.dragStartX = clientX;
+            gameState.dragStartY = clientY;
+            gameState.dragStartYaw = gameState.targetYaw;
+            gameState.dragStartPitch = gameState.targetPitch;
+            gameState.pointerDownPos = { x: clientX, y: clientY };
+        }
+
+        function onPointerMove(clientX, clientY) {
+            if (!gameState.isDragging || gameState.status !== 'playing') return;
+            const dx = clientX - gameState.dragStartX;
+            const dy = clientY - gameState.dragStartY;
+
+            // 無限制 360° 水平旋轉 (Yaw) + 垂直上下俯仰 (Pitch)
+            gameState.targetYaw = gameState.dragStartYaw + dx * 0.0055;
+            gameState.targetPitch = Math.max(-0.85, Math.min(0.85, gameState.dragStartPitch + dy * 0.0045));
+        }
+
+        function onPointerUp(clientX, clientY) {
+            if (!gameState.isDragging) return;
+            gameState.isDragging = false;
+
+            const dist = Math.hypot(clientX - gameState.pointerDownPos.x, clientY - gameState.pointerDownPos.y);
+            if (dist < 14 && gameState.status === 'playing' && !gameState.activeModalClockId) {
+                pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+                pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+                raycaster.setFromCamera(pointerNDC, camera);
+
+                const intersects = raycaster.intersectObjects(clocksContainer.children, true);
+                if (intersects.length > 0) {
+                    const hit = intersects.find(i => i.object.userData && i.object.userData.clockId);
+                    if (hit) {
+                        const clock = gameState.clocks.find(c => c.id === hit.object.userData.clockId);
+                        if (clock) openClockModal(clock, clientX, clientY);
+                    }
+                }
+            }
+        }
+
+        canvas.addEventListener('touchstart', (e) => {
+            if (e.touches.length > 0) onPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        canvas.addEventListener('touchmove', (e) => {
+            if (e.touches.length > 0) onPointerMove(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        canvas.addEventListener('touchend', (e) => {
+            if (e.changedTouches.length > 0) onPointerUp(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+        });
+
+        canvas.addEventListener('mousedown', (e) => onPointerDown(e.clientX, e.clientY));
+        window.addEventListener('mousemove', (e) => onPointerMove(e.clientX, e.clientY));
+        window.addEventListener('mouseup', (e) => onPointerUp(e.clientX, e.clientY));
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // 按鈕綁定
+        document.getElementById('start-btn').addEventListener('click', () => {
+            sound.init();
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            loadLevel(0);
+        });
+
+        document.getElementById('next-level-btn').addEventListener('click', () => {
+            sound.init();
+            document.getElementById('win-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            loadLevel((gameState.currentLevelIdx + 1) % LEVELS.length);
+        });
+
+        document.getElementById('commute-retry-btn').addEventListener('click', () => {
+            sound.init();
+            document.getElementById('commute-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            loadLevel(gameState.currentLevelIdx);
+        });
+
+        /**
+         * ============================================================================
+         * 8. 主渲染迴圈與 360° 空間聲道計算
+         * ============================================================================
+         */
+        let lastTime = performance.now();
+
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.1, (now - lastTime) / 1000);
+            lastTime = now;
+            const elapsed = now / 1000;
+
+            // 平滑 360° 相機插值
+            gameState.yaw += (gameState.targetYaw - gameState.yaw) * Math.min(1, dt * 12);
+            gameState.pitch += (gameState.targetPitch - gameState.pitch) * Math.min(1, dt * 12);
+            camera.rotation.order = 'YXZ';
+            camera.rotation.y = gameState.yaw;
+            camera.rotation.x = gameState.pitch;
+
+            if (gameState.status === 'playing' || gameState.status === 'waking') {
+                const cfg = LEVELS[gameState.currentLevelIdx % LEVELS.length];
+                let ringingCount = 0;
+
+                // 取得相機右方向量，用於精確計算 360° 左右耳立體聲定位
+                const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+                const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+
+                gameState.clocks.forEach(clock => {
+                    clock.group.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 12));
+
+                    if (clock.state === 'ticking') {
+                        clock.currentMinutes += dt * gameState.timeScale * clock.speedMultiplier;
+                        if (clock.currentMinutes >= clock.targetMinutes) {
+                            clock.currentMinutes = clock.targetMinutes;
+                            clock.state = 'ringing';
+                            clock.soundTimer = 0;
+                        }
+                    } else if (clock.state === 'snoozed') {
+                        clock.currentMinutes += dt * gameState.timeScale;
+                        clock.snoozeTimer -= dt;
+                        if (clock.snoozeTimer <= 0) {
+                            clock.state = 'ringing';
+                            clock.soundTimer = 0;
+                        }
+                    }
+
+                    if (clock.state === 'ringing') {
+                        ringingCount++;
+                        clock.currentMinutes += dt * gameState.timeScale * 0.25;
+
+                        // 計算鬧鐘相對於相機朝向的左右聲道 (-1 ~ +1) 與前後音量衰減
+                        const toClock = clock.group.position.clone().sub(camera.position).normalize();
+                        const pan = camRight.dot(toClock);
+                        const frontDot = camForward.dot(toClock);
+                        const atten = frontDot < 0 ? 0.65 : 1.0; // 在背後時聲音略微悶一點，提示玩家轉身
+
+                        clock.soundTimer -= dt;
+                        if (clock.soundTimer <= 0) {
+                            if (clock.type === 'digital') {
+                                sound.playDigitalBeep(pan, atten);
+                                clock.soundTimer = 0.24;
+                            } else if (clock.type === 'twinbell') {
+                                sound.playTwinBell(pan, atten);
+                                clock.soundTimer = 0.085;
+                            } else if (clock.type === 'phone') {
+                                sound.playPhoneRing(pan, atten);
+                                clock.soundTimer = 0.48;
+                            } else if (clock.type === 'wall') {
+                                sound.playWallChime(pan, atten);
+                                clock.soundTimer = 0.92;
+                            }
+                        }
+
+                        // 微微震動（比前一版更內斂，不會太快暴露位置）
+                        const shake = clock.type === 'twinbell' ? 0.02 : 0.008;
+                        clock.group.position.x = clock.basePos.x + (Math.random() - 0.5) * shake;
+                        clock.group.position.y = clock.basePos.y + Math.abs(Math.sin(elapsed * 26)) * (shake * 0.6);
+                        clock.group.rotation.z = Math.sin(elapsed * 40) * 0.07;
+
+                        if (clock.hammerMesh) {
+                            clock.hammerMesh.rotation.z = Math.sin(elapsed * 60) * 0.45;
+                        }
+                    } else {
+                        clock.group.position.copy(clock.basePos);
+                        clock.group.rotation.z = 0;
+                    }
+
+                    const displayMin = Math.floor(clock.currentMinutes);
+                    if (displayMin !== clock.lastDisplayedMin || clock.state === 'ringing') {
+                        clock.lastDisplayedMin = displayMin;
+                        updateClockTexture(clock, elapsed);
+                    }
+                });
+
+                if (gameState.status === 'playing') {
+                    if (ringingCount > 0) {
+                        gameState.wakefulness += ringingCount * cfg.wakeRate * dt;
+                    } else {
+                        gameState.wakefulness = Math.max(0, gameState.wakefulness - 2.0 * dt);
+                    }
+
+                    updateHUD();
+
+                    if (gameState.wakefulness >= 100) {
+                        gameState.wakefulness = 100;
+                        updateHUD();
+                        triggerCommuteLoseSequence();
+                    }
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            animate(performance.now());
+        };
+    </script>
+</body>
+</html>
